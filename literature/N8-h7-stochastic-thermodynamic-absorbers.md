@@ -56,6 +56,17 @@ native variables.
   *Physical Review X* 6, 041064 (2016).
   [arXiv](https://arxiv.org/abs/1602.07257) and
   [DOI](https://doi.org/10.1103/PhysRevX.6.041064).
+- John D. Norton, "All Shook Up: Fluctuations, Maxwell's Demon and the
+  Thermodynamics of Computation," *Entropy* 15(10), 4432-4483 (2013).
+  [DOI](https://doi.org/10.3390/e15104432).
+- David Reeb and Michael M. Wolf, "An improved Landauer principle with
+  finite-size corrections," *New Journal of Physics* 16, 103011 (2014).
+  [arXiv](https://arxiv.org/abs/1306.4352) and
+  [DOI](https://doi.org/10.1088/1367-2630/16/10/103011).
+- Antoine Bérut, Artak Arakelyan, Artyom Petrosyan, Sergio Ciliberto, Raoul
+  Dillenschneider, and Eric Lutz, "Experimental verification of Landauer's
+  principle linking information and thermodynamics," *Nature* 483, 187-189
+  (2012). [DOI](https://doi.org/10.1038/nature10872).
 
 ## Absorber Table
 
@@ -67,6 +78,7 @@ native variables.
 | "Feedback or observation creates finality." | Thermodynamics of information. Measurement and feedback can trade information for work only after mutual information, measurement error, memory update, and feedback efficacy are included. | Measurement channel, controller memory, feedback protocol, mutual information, efficacy, memory erasure cost, and demon/accounting boundary. |
 | "A nonequilibrium steady current is the finality arrow." | Nonequilibrium steady-state thermodynamics. Broken detailed balance can generate entropy-producing currents without producing a scalar finality monotone. | Stationary distribution, currents, affinities, housekeeping/excess or adiabatic/nonadiabatic entropy production, and the scalar score being tested. |
 | "Biochemical maintenance stores record finality." | Chemical-reaction-network stochastic thermodynamics. Maintained order is normally paid for by chemostats, fuel, reservoirs, or driven boundary conditions. | Chemostats, chemical potentials, conservation laws, free-energy supply, network topology, and whether the record variable is a thermodynamic state variable or only an observer label. |
+| "Count the protocol's steps: `Σ_steps k_B ln Ω_step` is the finality scalar." | Step-counted dissipation accounting. Norton prices *each* step against fluctuations, so a step sum is a real cost bound — but it is indexed by a chosen step decomposition, not by anything intrinsic. Reeb-Wolf's finite-size corrections make the per-step floor depend on reservoir size and error tolerance, and Bérut et al. measure the bound at a *single* erasure, fixing no step count. | A declared, invariant individuation of "one step" — i.e. a coarse-graining under which the step count does not move. Also: reservoir dimension and error tolerance (Reeb-Wolf), and whether the counted steps are physical transitions or bookkeeping records. **In-repo status: this row is currently a no-go.** [protocol-depth-t584-invariance-2026-07-30.md](../explorations/protocol-depth-t584-invariance-2026-07-30.md) shows that on the S3 fixture class a closure-member merge conserving Ω moves the step count under `CONVENTION_CLOSURE`, while under `CONVENTION_CLOSURE_FREE` the count is identically 1 and carries no information — so no declared step-counting scalar survives both arms. Fixture-scoped, review-only; not a general result. |
 
 ## Consequence For H7
 

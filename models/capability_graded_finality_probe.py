@@ -390,6 +390,142 @@ def price_un_commit(record_id: str, closure: frozenset[tuple[str, str]],
 
 
 # ---------------------------------------------------------------------------
+# The closure-member merge morphism (T584 orbit extension, added 2026-07-30)
+# ---------------------------------------------------------------------------
+
+MERGE_MORPHISM_ID = "closure_member_merge"
+MERGE_LEFT_RECORD = "r_known_zero"
+MERGE_RIGHT_RECORD = "r_copied_zero"
+MERGED_RECORD_ID = "r_seed_copy_merged"
+MERGED_PRODUCER_EVENT = "seed_copy_merged_event"
+MERGED_CARRIER_ID = "cell_seed_copy_merged"
+MERGE_NONCONSERVING_OMEGA = 8.0  # the planted violation (additive value is 10.0)
+
+# The ten reported price quantities. The first four are the UnCommitPrice
+# fields; the last six are the PerformancePoint axes. `n` is the closure
+# cardinality - the reverse protocol's step count, i.e. protocol depth.
+PRICE_AXES = (
+    "n",
+    "omega_total_nats",
+    "destabilization_units",
+    "floor_units",
+    "success",
+    "energy_cost",
+    "time_cost",
+    "communication_cost",
+    "memory_cost",
+    "error",
+)
+
+
+def merge_closure_members(
+    carriers: tuple[RecordCarrier, ...],
+    closure: frozenset[tuple[str, str]],
+    left_id: str,
+    right_id: str,
+    *,
+    omega_override: float | None = None,
+) -> tuple[tuple[RecordCarrier, ...], frozenset[tuple[str, str]], str]:
+    """Merge two members of one un-commit closure into a single declared record.
+
+    The declared morphism, stated in full:
+
+    - the merged record carries omega = omega_left + omega_right (ADDITIVE:
+      the morphism's declared conservation law; `omega_override` exists only
+      so the paired must-fail control can plant a non-conserving merge);
+    - it carries one declared carrier at the two members' common declared
+      distribution (the fixture's two merge candidates both declare p_one 0.0;
+      an unequal pair is refused rather than silently averaged);
+    - the record order is rewired by identifying the two producer events:
+      every edge into either becomes an edge into the merged event, every edge
+      out of either becomes an edge out of it, and the internal edge between
+      them is absorbed.
+
+    This is a CONSTRUCTION, not an admissibility verdict. Whether the declared
+    context machinery admits it is resolved separately and reported either way.
+    """
+    by_record = {c.record_id: c for c in carriers}
+    left, right = by_record[left_id], by_record[right_id]
+    if abs(left.p_one - right.p_one) > 1e-12:
+        raise ValueError(
+            "closure-member merge is refused for members with unequal declared "
+            f"carrier distributions ({left.p_one} vs {right.p_one}): the merged "
+            "carrier distribution would have to be invented, not declared."
+        )
+    omega = (left.omega_stab_nats + right.omega_stab_nats
+             if omega_override is None else omega_override)
+    merged = RecordCarrier(
+        MERGED_RECORD_ID,
+        MERGED_PRODUCER_EVENT,
+        MERGED_CARRIER_ID,
+        left.p_one,
+        round(omega, ROUND),
+        {
+            "physical_payload": "seed_copy_merged",
+            "display_label": "alpha",
+            "sensor_serial": "S-AB",
+            "coordinate_name": "x_merged",
+        },
+    )
+    merged_carriers = (merged,) + tuple(
+        c for c in carriers if c.record_id not in (left_id, right_id)
+    )
+    absorbed = {left.producer_event, right.producer_event}
+    rewired = set()
+    for up, down in closure:
+        u = MERGED_PRODUCER_EVENT if up in absorbed else up
+        d = MERGED_PRODUCER_EVENT if down in absorbed else down
+        if u != d:  # the internal edge is absorbed, never a self-loop
+            rewired.add((u, d))
+    return merged_carriers, frozenset(rewired), MERGED_RECORD_ID
+
+
+def price_axis_row(price: UnCommitPrice) -> dict[str, Any]:
+    """The full price vector as a flat per-axis row. Never scalarized."""
+    if price.divergent or price.point is None:
+        return {axis: DIVERGENT for axis in PRICE_AXES}
+    point = price.point
+    return {
+        "n": len(price.closure_records),
+        "omega_total_nats": price.omega_total_nats,
+        "destabilization_units": price.destabilization_units,
+        "floor_units": price.floor_units,
+        "success": point.success,
+        "energy_cost": point.energy_cost,
+        "time_cost": point.time_cost,
+        "communication_cost": point.communication_cost,
+        "memory_cost": point.memory_cost,
+        "error": point.error,
+    }
+
+
+def partition_price_axes(before: dict[str, Any],
+                         after: dict[str, Any]) -> dict[str, Any]:
+    """Partition the price vector into axes the morphism preserves and axes it
+    moves. The deliverable is this partition, never a single number."""
+    invariant, moved = [], {}
+    for axis in PRICE_AXES:
+        lhs, rhs = before[axis], after[axis]
+        if isinstance(lhs, float) and isinstance(rhs, float):
+            same = abs(lhs - rhs) <= 1e-12
+        elif isinstance(lhs, int) and isinstance(rhs, int):
+            same = lhs == rhs
+        else:
+            same = lhs == rhs
+        if same:
+            invariant.append(axis)
+        else:
+            moved[axis] = {"before": lhs, "after": rhs}
+    return {
+        "before": before,
+        "after": after,
+        "invariant_axes": invariant,
+        "moved_axes": moved,
+        "protocol_depth_invariant": "n" in invariant,
+    }
+
+
+# ---------------------------------------------------------------------------
 # The grade
 # ---------------------------------------------------------------------------
 
@@ -567,6 +703,180 @@ def _coarse_graining_leg(carriers: tuple[RecordCarrier, ...]) -> bool:
         if left != right:
             ok = False
     return ok
+
+
+def _closure_merge_leg(agents: tuple[AgentClass, ...],
+                       closure: frozenset[tuple[str, str]],
+                       carriers: tuple[RecordCarrier, ...],
+                       record_ids: tuple[str, ...]) -> dict[str, Any]:
+    """ORBIT EXTENSION (added 2026-07-30): the closure-member merge morphism.
+
+    Every morphism previously in this orbit acts on the REPRESENTATION of a
+    fixed set of individuated records: `_representation_leg` changes units and
+    labels, `_gauge_leg` swaps bit labels, `_coarse_graining_leg` recoats
+    declared-irrelevant metadata fields. None of them moves
+    `n = len(members)`, yet five of the six `PerformancePoint` axes are
+    indexed by n (success, time, communication, memory, error - see
+    `price_un_commit`). So the orbit never tested the one quantity the price
+    vector is most heavily indexed by.
+
+    This leg supplies the missing morphism: merge two members of ONE un-commit
+    closure into a single declared record whose omega is the sum of theirs
+    (the morphism's declared conservation law). It returns the full per-axis
+    partition - which axes survive the merge and which move - and NEVER a
+    scalar. It reports; it does not assert admissibility. Admissibility is
+    resolved separately and is a first-class outcome, not a precondition; see
+    `models/t584_closure_merge_invariance_probe.py`.
+
+    Deliberately NOT added to this module's gated `checks` tuple: S3's
+    16-check kill verdict and its published W_rev table are frozen surfaces
+    that downstream artifacts re-execute against
+    (`models/uncommit_convention_fork_probe.py` reproduces them as a control).
+    The extension reports as payload data and is gated by its own probe.
+    """
+    by_record_id = {c.record_id: c for c in carriers}
+    merged_carriers, merged_closure, merged_id = merge_closure_members(
+        carriers, closure, MERGE_LEFT_RECORD, MERGE_RIGHT_RECORD,
+    )
+    out: dict[str, Any] = {
+        "morphism_id": MERGE_MORPHISM_ID,
+        "merged_from": [MERGE_LEFT_RECORD, MERGE_RIGHT_RECORD],
+        "merged_record_id": merged_id,
+        "priced_at": MERGE_LEFT_RECORD,
+        "by_distribution_access": {},
+        "grade_deltas": [],
+    }
+    for distribution_access in (True, False):
+        before = price_un_commit(MERGE_LEFT_RECORD, closure, carriers,
+                                 distribution_access)
+        after = price_un_commit(merged_id, merged_closure, merged_carriers,
+                                distribution_access)
+        out["by_distribution_access"][str(distribution_access)] = (
+            partition_price_axes(price_axis_row(before), price_axis_row(after))
+        )
+    # The merged record's un-commit task is not in ANY declared class's task
+    # family - the merge changes the task vocabulary. That fact is reported
+    # separately (it is itself an admissibility signal); it must not be allowed
+    # to masquerade as a BUDGET result, so the grade comparison below extends
+    # each class's task family with the merged task id and isolates the margin.
+    merged_task = f"{UN_COMMIT_TASK_PREFIX}::{merged_id}"
+    out["merged_task_id"] = merged_task
+    out["requires_task_family_extension"] = not any(
+        merged_task in a.context.task_family for a in agents
+    )
+    # Access is lifted FAITHFULLY, not granted: a class reaches the merged
+    # carrier iff it reached BOTH originals. Blanket-granting it would silently
+    # dissolve `A_no_copy_access_0128`'s declared access restriction, which is
+    # exactly one of the things this leg is meant to detect.
+    left_carrier = by_record_id[MERGE_LEFT_RECORD].carrier_id
+    right_carrier = by_record_id[MERGE_RIGHT_RECORD].carrier_id
+    out["access_lift_rule"] = (
+        "merged carrier reachable iff both original carriers were reachable"
+    )
+    out["classes_losing_merged_carrier_access"] = sorted(
+        a.class_id for a in agents
+        if not {left_carrier, right_carrier} <= set(a.carrier_access)
+    )
+    for agent in agents:
+        reaches_both = {left_carrier, right_carrier} <= set(agent.carrier_access)
+        lifted_access = tuple(
+            c for c in agent.carrier_access
+            if c not in (left_carrier, right_carrier)
+        ) + ((MERGED_CARRIER_ID,) if reaches_both else ())
+        extended = AgentClass(
+            class_id=agent.class_id,
+            context=replace(
+                agent.context,
+                task_family=agent.context.task_family + (merged_task,),
+            ),
+            carrier_access=lifted_access,
+            distribution_access=agent.distribution_access,
+        )
+        before = price_un_commit(MERGE_LEFT_RECORD, closure, carriers,
+                                 agent.distribution_access)
+        after = price_un_commit(merged_id, merged_closure, merged_carriers,
+                                agent.distribution_access)
+        grade_before = grade_commit(agent, before)
+        grade_after = grade_commit(extended, after)
+        if (grade_before.final != grade_after.final
+                or grade_before.status != grade_after.status
+                or grade_before.margin != grade_after.margin):
+            out["grade_deltas"].append({
+                "class_id": agent.class_id,
+                "final_before": grade_before.final,
+                "final_after": grade_after.final,
+                "status_before": grade_before.status,
+                "status_after": grade_after.status,
+                "margin_before": grade_before.margin,
+                "margin_after": grade_after.margin,
+            })
+    out["finality_flipped_anywhere"] = any(
+        d["final_before"] != d["final_after"] for d in out["grade_deltas"]
+    )
+    out["records_unpriced_by_merge"] = sorted(
+        set(record_ids) - {c.record_id for c in merged_carriers} - {HORIZON_RECORD}
+    )
+    return out
+
+
+def _closure_merge_counterexample_leg(
+        closure: frozenset[tuple[str, str]],
+        carriers: tuple[RecordCarrier, ...]) -> dict[str, Any]:
+    """MUST-FAIL control paired with `_closure_merge_leg` (K4 instrument
+    validity). The existing `_merge_counterexample_leg` controls TASK-vocabulary
+    merging via `task_aliases` and does not cover record-identity merging, so
+    the new leg needs its own planted violation.
+
+    Planted violation: the same closure-member merge with a NON-ADDITIVE omega
+    (8.0 instead of 4.0 + 6.0 = 10.0). The merge morphism's declared
+    conservation law is omega additivity; a merge that breaks it must be
+    caught, or the leg cannot distinguish a conserving merge from any merge.
+
+    DETECTION PATH IS INDEPENDENT of the path being tested: the violation is
+    detected by directly summing the declared per-event omega ledger over each
+    closure, NOT by calling `price_un_commit`. Only the merge CONSTRUCTION is
+    shared with the leg; the measurement is not.
+    """
+    def direct_omega_sum(record_id: str,
+                         edges: frozenset[tuple[str, str]],
+                         ledger: tuple[RecordCarrier, ...]) -> float:
+        """Hand-rolled sum over the declared ledger - deliberately does not
+        route through `price_un_commit` or `un_commit_closure`."""
+        by_record = {c.record_id: c for c in ledger}
+        producer = by_record[record_id].producer_event
+        total = 0.0
+        for member in ledger:
+            if (member.record_id == record_id
+                    or (producer, member.producer_event) in edges):
+                total += member.omega_stab_nats
+        return round(total, ROUND)
+
+    baseline = direct_omega_sum(MERGE_LEFT_RECORD, closure, carriers)
+
+    honest_carriers, honest_closure, merged_id = merge_closure_members(
+        carriers, closure, MERGE_LEFT_RECORD, MERGE_RIGHT_RECORD,
+    )
+    honest = direct_omega_sum(merged_id, honest_closure, honest_carriers)
+
+    bad_carriers, bad_closure, bad_id = merge_closure_members(
+        carriers, closure, MERGE_LEFT_RECORD, MERGE_RIGHT_RECORD,
+        omega_override=MERGE_NONCONSERVING_OMEGA,
+    )
+    bad = direct_omega_sum(bad_id, bad_closure, bad_carriers)
+
+    conserving_merge_conserves_omega = abs(honest - baseline) <= 1e-9
+    nonconserving_merge_is_caught = abs(bad - baseline) > 1e-9
+    return {
+        "control_id": "closure_member_merge_omega_nonconservation",
+        "baseline_omega_total_nats": baseline,
+        "conserving_merge_omega_total_nats": honest,
+        "nonconserving_merge_omega_total_nats": bad,
+        "nonconserving_declared_omega": MERGE_NONCONSERVING_OMEGA,
+        "conserving_merge_conserves_omega": conserving_merge_conserves_omega,
+        "nonconserving_merge_is_caught": nonconserving_merge_is_caught,
+        "detection_path": "direct_ledger_summation_not_price_un_commit",
+        "passed": conserving_merge_conserves_omega and nonconserving_merge_is_caught,
+    }
 
 
 def _merge_counterexample_leg(agents: tuple[AgentClass, ...],
@@ -872,6 +1182,8 @@ def run_analysis() -> dict[str, Any]:
     gauge_ok = _gauge_leg(agents, closure, carriers, record_ids)
     coarse_ok = _coarse_graining_leg(carriers)
     merge_caught = _merge_counterexample_leg(agents, closure, carriers, record_ids)
+    closure_merge = _closure_merge_leg(agents, closure, carriers, record_ids)
+    closure_merge_control = _closure_merge_counterexample_leg(closure, carriers)
 
     final_monotone, finality_flips = _monotone_final(table, pairs, record_ids)
     margin_monotone = _monotone_margins(table, pairs, record_ids)
@@ -1118,6 +1430,21 @@ def run_analysis() -> dict[str, Any]:
             "comparable_pairs": len(pairs),
         },
         "grades_exhibit": grades_out,
+        "t584_closure_merge_orbit_extension": {
+            "added": "2026-07-30",
+            "why": (
+                "Every other morphism in this orbit acts on the representation "
+                "of a fixed set of individuated records; none moves "
+                "n = len(members), yet five of the six PerformancePoint axes "
+                "are indexed by n. This reports the missing morphism's per-axis "
+                "partition. It is NOT gated in the 16 checks above: S3's kill "
+                "verdict and published W_rev table are frozen surfaces that "
+                "downstream artifacts re-execute against. Gating lives in "
+                "models/t584_closure_merge_invariance_probe.py."
+            ),
+            "leg": closure_merge,
+            "paired_must_fail_control": closure_merge_control,
+        },
         "unfinalization_thresholds": thresholds,
         "order_compatibility": order_report,
         "consumer_proliferation": proliferation,
